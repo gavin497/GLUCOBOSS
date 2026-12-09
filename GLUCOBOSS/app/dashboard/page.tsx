@@ -490,7 +490,7 @@ export default function Dashboard() {
   const latestTime = latest ? new Date(latest.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
   const latestTimestamp = latest ? new Date(latest.timestamp).getTime() : null;
   const latestAgeMinutes = latestTimestamp == null || Number.isNaN(latestTimestamp) ? null : Math.max(0, Math.floor((clockTick - latestTimestamp) / 60_000));
-  const stale = live && latestAgeMinutes != null && latestAgeMinutes >= 7;
+  const stale = latestAgeMinutes != null && latestAgeMinutes >= 7;
   const ageText = latestAgeMinutes == null ? '' : latestAgeMinutes < 1 ? '<1 min ago' : `${latestAgeMinutes} min${latestAgeMinutes === 1 ? '' : 's'} ago`;
   const statusText = !live ? 'OFFLINE' : `${stale ? 'NO SIGNAL / NO READINGS' : 'LIVE'} · ${latestAgeMinutes != null && latestAgeMinutes < 1 ? '<1 MIN' : `${latestAgeMinutes ?? '?'} MIN${latestAgeMinutes === 1 ? '' : 'S'} AGO`}`;
   const statusStyle = stale ? { background: '#fee2e2', color: '#b91c1c' } : undefined;
@@ -777,7 +777,7 @@ export default function Dashboard() {
 
       <section className="glucoseHero">
         <div className="readingGroup previous"><span className="eyebrow">PREVIOUS</span><strong style={{ color: live ? glucoseColour(previousValue) : undefined }}>{live ? previousValue : '—'}</strong><span className="unit">mg/dL</span></div>
-        <div className="readingGroup current"><span className="eyebrow">CURRENT</span><div className="currentLine"><strong style={{ color: live ? glucoseColour(currentValue) : undefined }}>{live ? currentValue : '—'}</strong><span className="trend" style={{ color: live ? glucoseColour(currentValue) : undefined }}>{arrow}</span></div><span className="unit">mg/dL {live && latestTime ? <>· {latestTime}{ageText ? <> · <strong style={{ fontSize: '1.18em', fontWeight: 800 }}>{ageText}</strong></> : null}</> : null}</span><div className="changeBadge"><span className="changeBadgeLabel">GLUCOSE CHANGE</span><span className="changeBadgeValue">{live ? `${delta > 0 ? '+' : ''}${delta} mg/dL` : '—'}</span></div></div>
+        <div className="readingGroup current"><span className="eyebrow">CURRENT</span><div className="currentLine"><strong style={{ color: stale ? "#b91c1c" : live ? glucoseColour(currentValue) : undefined, ...(stale ? {fontSize: "clamp(24px, 6vw, 42px)"} : {}) }}>{stale ? "NO SIGNAL" : live ? currentValue : "—"}</strong>{!stale && live && <span className="trend" style={{ color: glucoseColour(currentValue) }}>{arrow}</span>}</div><span className="unit">{!stale && "mg/dL"} {latestTime ? <>· {latestTime}{ageText ? <> · <strong style={{ fontSize: '1.18em', fontWeight: 800 }}>{ageText}</strong></> : null}</> : null}</span><div className="changeBadge"><span className="changeBadgeLabel">GLUCOSE CHANGE</span><span className="changeBadgeValue">{live ? `${delta > 0 ? '+' : ''}${delta} mg/dL` : '—'}</span></div></div>
         <div className="onBoardSummary" aria-label="Last logged insulin and food. Green indicates recent entries only, not measured insulin or carbohydrate activity.">
           <div className="onBoardMetric" aria-label="Last logged rapid insulin">
             <span className="onBoardLabel">💉 INSULIN</span>
