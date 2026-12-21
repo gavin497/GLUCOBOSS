@@ -1,6 +1,9 @@
+import RecoveryRedirect from '../components/RecoveryRedirect';
+
 export default function Home() {
   return (
     <main className="landingPage">
+      <RecoveryRedirect />
       <header className="landingHeader">
         <a className="landingBrand" href="#top" aria-label="GLUCOBOSS home">GLUCO<span>BOSS</span></a>
         <nav className="landingNav" aria-label="Primary navigation">

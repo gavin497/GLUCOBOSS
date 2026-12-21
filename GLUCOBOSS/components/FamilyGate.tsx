@@ -1,9 +1,9 @@
 'use client';
 
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
-import { getSession, signIn, signOut, signUp, verifyFamilyMember } from '../lib/glucoboss-cloud';
+import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { getSession, signIn, signOut, signUp, verifyFamilyMember, requestPasswordReset, resetPassword } from '../lib/glucoboss-cloud';
 
-type GateStatus = 'checking' | 'signed-out' | 'allowed' | 'unapproved';
+type GateStatus = 'checking' | 'signed-out' | 'allowed' | 'unapproved' | 'recovery';
 
 export default function FamilyGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<GateStatus>('checking');
@@ -13,9 +13,35 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [signedInEmail, setSignedInEmail] = useState('');
+  const [forgotPassword, setForgotPassword] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+  const [success, setSuccess] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const recovery = useRef<{ token: string; error: boolean } | null>(null);
 
   useEffect(() => {
     let active = true;
+    if (!recovery.current) {
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      const query = new URLSearchParams(window.location.search);
+      const isRecovery = fragment.get('type') === 'recovery';
+      const hasError = fragment.has('error') || query.has('error');
+      if (isRecovery || hasError) {
+        recovery.current = { token: isRecovery ? fragment.get('access_token') || '' : '', error: hasError };
+        // Credentials must not remain in the browser address bar or history.
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+    }
+    if (recovery.current) {
+      if (recovery.current.token && !recovery.current.error) {
+        setStatus('recovery');
+      } else {
+        setForgotPassword(true);
+        setNotice('That reset link is invalid or expired. Request a fresh link below.');
+        setStatus('signed-out');
+      }
+      return;
+    }
     (async () => {
       try {
         const session = await getSession();
@@ -56,6 +82,53 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
     }
   }
 
+  async function sendReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setNotice('');
+    setResetSent(false);
+    try {
+      await requestPasswordReset(email);
+      setResetSent(true);
+    } catch (error) {
+      const e = error as { status?: number };
+      setNotice(e.status === 429
+        ? 'Please wait a minute before requesting another reset link.'
+        : 'Unable to send a reset link right now. Please try again later or contact the GLUCOBOSS administrator.');
+    } finally { setBusy(false); }
+  }
+
+  async function saveNewPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (password !== confirmPassword) { setNotice('The passwords do not match.'); return; }
+    if (!recovery.current?.token) { setNotice('Request a new password reset link.'); return; }
+    setBusy(true);
+    setNotice('');
+    try {
+      await resetPassword(recovery.current.token, password);
+      recovery.current = null;
+      signOut();
+      setPassword('');
+      setConfirmPassword('');
+      setForgotPassword(false);
+      setCreateAccount(false);
+      setSuccess('Password updated. Sign in with your new password.');
+      setStatus('signed-out');
+    } catch (error) {
+      const e = error as { status?: number; code?: string };
+      if (e.status === 401 || e.status === 403 || e.code === 'session_not_found' || e.code === 'bad_jwt') {
+        recovery.current = null;
+        setPassword('');
+        setConfirmPassword('');
+        setForgotPassword(true);
+        setStatus('signed-out');
+        setNotice('That reset link has expired. Request a fresh link below.');
+      } else {
+        setNotice(error instanceof Error ? error.message : 'Unable to update your password. Please try again.');
+      }
+    } finally { setBusy(false); }
+  }
+
   function logout() {
     signOut();
     setPassword('');
@@ -76,12 +149,46 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
     </main>;
   }
 
+  if (status === 'recovery') {
+    return <main style={authCardStyle}>
+      <div style={{ fontSize: 26, fontWeight: 900, color: '#10232f' }}>GLUCO<span style={{ color: '#00a889' }}>BOSS</span></div>
+      <h1 style={{ fontSize: 24, color: '#10232f' }}>Choose a new password</h1>
+      <p style={{ color: '#60727b', fontSize: 14 }}>Use at least 8 characters and choose a password you do not use elsewhere.</p>
+      <form onSubmit={saveNewPassword}>
+        <label htmlFor="newPassword" style={labelStyle}>New password</label>
+        <input id="newPassword" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={e => setPassword(e.target.value)} style={inputStyle} />
+        <label htmlFor="confirmPassword" style={labelStyle}>Confirm new password</label>
+        <input id="confirmPassword" type="password" autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} style={inputStyle} />
+        {notice && <p role="alert" style={errorStyle}>{notice}</p>}
+        <button type="submit" disabled={busy} style={{ ...buttonStyle, width: '100%', marginTop: 16 }}>{busy ? 'Updating…' : 'Update password'}</button>
+      </form>
+      <button type="button" disabled={busy} onClick={() => { recovery.current = null; setPassword(''); setConfirmPassword(''); setNotice(''); setForgotPassword(true); setStatus('signed-out'); }} style={linkStyle}>Request a new reset link</button>
+    </main>;
+  }
+
+  if (status === 'signed-out' && forgotPassword) {
+    return <main style={authCardStyle}>
+      <div style={{ fontSize: 26, fontWeight: 900, color: '#10232f' }}>GLUCO<span style={{ color: '#00a889' }}>BOSS</span></div>
+      <h1 style={{ fontSize: 24, color: '#10232f' }}>Reset your password</h1>
+      <p style={{ color: '#60727b', fontSize: 14 }}>Enter your GLUCOBOSS account email and we will send a secure password reset link.</p>
+      <form onSubmit={sendReset}>
+        <label htmlFor="resetEmail" style={labelStyle}>Email address</label>
+        <input id="resetEmail" type="email" autoComplete="email" required value={email} onChange={e => { setEmail(e.target.value); setResetSent(false); }} style={inputStyle} />
+        {notice && <p role="alert" style={errorStyle}>{notice}</p>}
+        {resetSent && <p role="status" style={{ color: '#087c70', fontSize: 14 }}>If an account exists for this address, check your inbox and spam folder for a reset link.</p>}
+        <button type="submit" disabled={busy || resetSent} style={{ ...buttonStyle, width: '100%', marginTop: 16, opacity: busy || resetSent ? .6 : 1 }}>{busy ? 'Sending…' : resetSent ? 'Request submitted' : 'Send reset link'}</button>
+      </form>
+      <button type="button" disabled={busy} onClick={() => { setForgotPassword(false); setResetSent(false); setNotice(''); setPassword(''); }} style={linkStyle}>Back to sign in</button>
+    </main>;
+  }
+
   if (status === 'signed-out') {
     return <main style={{ maxWidth: 440, margin: '8vh auto', padding: '32px 26px', fontFamily: 'system-ui', background: '#fff', borderRadius: 22, boxShadow: '0 12px 38px #10232f18' }}>
       <div style={{ fontSize: 26, fontWeight: 900, color: '#10232f' }}>GLUCO<span style={{ color: '#00a889' }}>BOSS</span></div>
       <p style={{ color: '#60727b', marginTop: 4 }}>Private family access</p>
       <h1 style={{ fontSize: 24, color: '#10232f', marginTop: 26 }}>{createAccount ? 'Create the family account' : 'Sign in to GLUCOBOSS'}</h1>
       <p style={{ color: '#60727b', fontSize: 14 }}>Use the approved family email. Insulin, food and CGM data are private to approved accounts.</p>
+      {success && <p role="status" style={{ color: '#087c70', fontSize: 14 }}>{success}</p>}
       <form onSubmit={submit}>
         <label htmlFor="familyEmail" style={labelStyle}>Email address</label>
         <input id="familyEmail" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} style={inputStyle} />
@@ -90,7 +197,8 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
         {notice && <p role="alert" style={{ fontSize: 14, color: '#a43a1c', lineHeight: 1.5 }}>{notice}</p>}
         <button type="submit" disabled={busy} style={{ ...buttonStyle, opacity: busy ? .6 : 1, width: '100%', marginTop: 16 }}>{busy ? 'Please wait…' : createAccount ? 'Create account' : 'Sign in'}</button>
       </form>
-      <button type="button" onClick={() => { setCreateAccount(!createAccount); setNotice(''); }} style={{ border: 0, background: 'transparent', color: '#087c70', cursor: 'pointer', marginTop: 18, fontWeight: 700 }}>
+      {!createAccount && <button type="button" disabled={busy} onClick={() => { setForgotPassword(true); setPassword(''); setNotice(''); setSuccess(''); }} style={{ ...linkStyle, display: 'block' }}>Forgotten password?</button>}
+      <button type="button" onClick={() => { setCreateAccount(!createAccount); setNotice(''); setSuccess(''); }} style={{ border: 0, background: 'transparent', color: '#087c70', cursor: 'pointer', marginTop: 18, fontWeight: 700 }}>
         {createAccount ? 'Already have an account? Sign in' : 'First time? Create the family account'}
       </button>
       <p style={{ fontSize: 12, color: '#71818a', marginTop: 24 }}>GLUCOBOSS is a prototype, not a replacement for CGM alarms or your diabetes care plan.</p>
@@ -109,3 +217,7 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
 const labelStyle = { display: 'block', fontWeight: 700, color: '#10232f', marginTop: 15, marginBottom: 6, fontSize: 14 };
 const inputStyle = { width: '100%', boxSizing: 'border-box' as const, padding: '13px 12px', border: '1px solid #b8c9d1', borderRadius: 10, fontSize: 16 };
 const buttonStyle = { background: '#10232f', color: '#fff', padding: '13px 18px', border: 0, borderRadius: 12, fontSize: 15, fontWeight: 800, cursor: 'pointer' as const };
+
+const authCardStyle = { maxWidth: 440, margin: '8vh auto', padding: '32px 26px', fontFamily: 'system-ui', background: '#fff', borderRadius: 22, boxShadow: '0 12px 38px #10232f18' };
+const linkStyle = { border: 0, background: 'transparent', color: '#087c70', cursor: 'pointer', marginTop: 18, fontWeight: 700 };
+const errorStyle = { color: '#a43a1c', fontSize: 14, lineHeight: 1.5 };

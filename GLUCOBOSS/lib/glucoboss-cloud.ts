@@ -99,6 +99,24 @@ export async function signUp(email: string, password: string) {
   return null; // Supabase requires email confirmation.
 }
 
+// Recovery uses Supabase's one-time email link; never persist its access token.
+export async function requestPasswordReset(email: string) {
+  const redirect = encodeURIComponent('https://glucoboss.vercel.app/dashboard');
+  await call(`/auth/v1/recover?redirect_to=${redirect}`, {
+    method: 'POST',
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
+}
+
+export async function resetPassword(accessToken: string, password: string) {
+  await call('/auth/v1/user', {
+    method: 'PUT',
+    body: JSON.stringify({ password }),
+  }, accessToken);
+  // End the temporary recovery session, without revoking unrelated users' sessions.
+  try { await call('/auth/v1/logout?scope=local', { method: 'POST' }, accessToken); } catch { /* Password is already updated. */ }
+}
+
 export function signOut() {
   window.localStorage.removeItem(SESSION_KEY);
 }
