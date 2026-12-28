@@ -97,6 +97,16 @@ export async function requestEmailSignIn(email: string) {
   });
 }
 
+export async function verifyEmailLink(tokenHash: string) {
+  if (!tokenHash || tokenHash.length < 20) throw new Error('Invalid sign-in link.');
+  const result = await call('/auth/v1/verify', {
+    method: 'POST',
+    body: JSON.stringify({ token_hash: tokenHash, type: 'email' }),
+  });
+  if (!result?.user?.email || !result?.access_token || !result?.refresh_token) throw new Error('Invalid sign-in response.');
+  return saveSession(result);
+}
+
 export async function acceptEmailSignIn(accessToken: string, refreshToken: string, expiresIn: number) {
   if (!accessToken || !refreshToken || !Number.isFinite(expiresIn) || expiresIn <= 0) throw new Error('Invalid sign-in link.');
   const user = await call('/auth/v1/user', { method: 'GET' }, accessToken);

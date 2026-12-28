@@ -1,9 +1,9 @@
 'use client';
 
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
-import { getSession, signIn, signOut, signUp, verifyFamilyMember, requestPasswordReset, resetPassword, requestEmailSignIn, acceptEmailSignIn } from '../lib/glucoboss-cloud';
+import { getSession, signIn, signOut, signUp, verifyFamilyMember, requestPasswordReset, resetPassword, requestEmailSignIn, acceptEmailSignIn, verifyEmailLink } from '../lib/glucoboss-cloud';
 
-type GateStatus = 'checking' | 'signed-out' | 'allowed' | 'unapproved' | 'recovery';
+type GateStatus = 'checking' | 'signed-out' | 'allowed' | 'unapproved' | 'recovery' | 'link-confirm';
 
 export default function FamilyGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<GateStatus>('checking');
@@ -19,6 +19,7 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
   const [resetSent, setResetSent] = useState(false);
   const [success, setSuccess] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const directLink = useRef<string | null>(null);
   const emailArrival = useRef<Promise<Awaited<ReturnType<typeof acceptEmailSignIn>>> | null>(null);
   const recovery = useRef<{ token: string; error: boolean } | null>(null);
 
@@ -28,10 +29,15 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
       const fragment = new URLSearchParams(window.location.hash.slice(1));
       const query = new URLSearchParams(window.location.search);
       const isRecovery = fragment.get('type') === 'recovery';
-      if (fragment.get('type') === 'magiclink' && !emailArrival.current) {
+      const tokenHash = fragment.get('token_hash') || '';
+      if (tokenHash && fragment.get('type') === 'email') {
+        directLink.current = tokenHash;
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      if (!isRecovery && fragment.get('access_token') && fragment.get('refresh_token') && !emailArrival.current) {
         const access = fragment.get('access_token') || '';
         const refresh = fragment.get('refresh_token') || '';
-        const expires = Number(fragment.get('expires_in'));
+        const expires = Number(fragment.get('expires_in')) || Math.max(0, Number(fragment.get('expires_at')) - Math.floor(Date.now() / 1000)) || 3600;
         window.history.replaceState(null, '', window.location.pathname);
         emailArrival.current = acceptEmailSignIn(access, refresh, expires);
       }
@@ -41,6 +47,10 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
         // Credentials must not remain in the browser address bar or history.
         window.history.replaceState(null, '', window.location.pathname);
       }
+    }
+    if (directLink.current) {
+      setStatus('link-confirm');
+      return;
     }
     if (recovery.current) {
       if (recovery.current.token && !recovery.current.error) {
@@ -67,6 +77,15 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    function onAuthHashChange() {
+      const p = new URLSearchParams(window.location.hash.slice(1));
+      if (p.has('access_token') || p.has('token_hash') || p.has('error')) window.location.reload();
+    }
+    window.addEventListener('hashchange', onAuthHashChange);
+    return () => window.removeEventListener('hashchange', onAuthHashChange);
+  }, []);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -90,6 +109,21 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function confirmDirectLink() {
+    if (!directLink.current || busy) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const session = await verifyEmailLink(directLink.current);
+      directLink.current = null;
+      setSignedInEmail(session.user?.email || '');
+      const approved = await verifyFamilyMember();
+      setStatus(approved ? 'allowed' : 'unapproved');
+    } catch (error) {
+      setNotice('This link is no longer available or the connection failed. Contact the GLUCOBOSS administrator for a fresh link.');
+    } finally { setBusy(false); }
   }
 
   async function sendSignInLink(event: FormEvent<HTMLFormElement>) {
@@ -170,6 +204,17 @@ export default function FamilyGate({ children }: { children: ReactNode }) {
       <p>The account <strong>{signedInEmail}</strong> is signed in but has not been approved for Jazz's private GLUCOBOSS data.</p>
       <p>Ask the GLUCOBOSS administrator to add this email to the approved family list.</p>
       <button type="button" onClick={logout} style={buttonStyle}>Sign out</button>
+    </main>;
+  }
+
+  if (status === 'link-confirm') {
+    return <main style={authCardStyle}>
+      <div style={{ fontSize: 26, fontWeight: 900, color: '#10232f' }}>GLUCO<span style={{ color: '#00a889' }}>BOSS</span></div>
+      <h1 style={{ fontSize: 24, color: '#10232f' }}>Your secure sign-in link</h1>
+      <p style={{ color: '#60727b', fontSize: 14 }}>Tap below to open GLUCOBOSS. No password needed.</p>
+      {notice && <p role="alert" style={errorStyle}>{notice}</p>}
+      <button type="button" onClick={confirmDirectLink} disabled={busy || !directLink.current} style={{ ...buttonStyle, width: '100%', marginTop: 16 }}>{busy ? 'Signing in…' : 'Continue to GLUCOBOSS'}</button>
+      <button type="button" disabled={busy} onClick={() => { directLink.current = null; setNotice(''); setStatus('signed-out'); }} style={linkStyle}>Back to sign in</button>
     </main>;
   }
 
