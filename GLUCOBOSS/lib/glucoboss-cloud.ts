@@ -89,6 +89,21 @@ export async function signIn(email: string, password: string) {
   return saveSession(data);
 }
 
+export async function requestEmailSignIn(email: string) {
+  const redirect = encodeURIComponent('https://glucoboss.vercel.app/dashboard');
+  await call(`/auth/v1/otp?redirect_to=${redirect}`, {
+    method: 'POST',
+    body: JSON.stringify({ email: email.trim().toLowerCase(), create_user: false }),
+  });
+}
+
+export async function acceptEmailSignIn(accessToken: string, refreshToken: string, expiresIn: number) {
+  if (!accessToken || !refreshToken || !Number.isFinite(expiresIn) || expiresIn <= 0) throw new Error('Invalid sign-in link.');
+  const user = await call('/auth/v1/user', { method: 'GET' }, accessToken);
+  if (!user?.id || !user?.email) throw new Error('Invalid sign-in link.');
+  return saveSession({ access_token: accessToken, refresh_token: refreshToken, expires_in: Math.min(expiresIn, 3600), user });
+}
+
 export async function signUp(email: string, password: string) {
   const redirect = encodeURIComponent(`${window.location.origin}/dashboard`);
   const data = await call(`/auth/v1/signup?redirect_to=${redirect}`, {
